@@ -152,6 +152,21 @@ header.top { display: flex; align-items: center; justify-content: space-between;
 .pcell.playing { box-shadow: inset 0 0 0 2px var(--ink); }
 .pcell .r { position: absolute; top: 3px; right: 5px; font: 700 0.7rem var(--font-ui); }
 .sethead { margin: 4px 0 -4px; font: 700 0.95rem var(--font-display); color: var(--muted); }
+.sethead small { font: 500 0.8rem var(--font-ui); margin-left: 6px; }
+.recent { display: flex; flex-direction: column; gap: 6px; }
+.recent h3 { margin: 4px 0 0; font: 700 0.95rem var(--font-display); }
+.rrow {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center; text-align: left;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px;
+  color: var(--ink); font: 0.88rem var(--font-ui); cursor: pointer;
+}
+.rrow b { font: 700 1rem var(--font-tile); font-variant-numeric: tabular-nums; }
+.rrow .st { min-width: 0; }
+.rrow small { color: var(--muted); font-size: 0.78rem; white-space: nowrap; }
+.rrow .sq { display: flex; gap: 3px; }
+.rrow .sq i { width: 10px; height: 10px; border-radius: 3px; box-shadow: inset 0 0 0 1.5px var(--line); }
+.rrow .sq i.l0 { background: var(--t0); box-shadow: none; } .rrow .sq i.l1 { background: var(--t1); box-shadow: none; }
+.rrow .sq i.l2 { background: var(--t2); box-shadow: none; } .rrow .sq i.l3 { background: var(--t3); box-shadow: none; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 0.8rem; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
 .tools { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -209,6 +224,19 @@ function stateOf(p) {
   return s;
 }
 function peek(p) { return store.p[p.id]; }
+// A puzzle counts as started once a guess has been made.
+function inProgress(s) { return !!s && !s.done && (s.solved.length > 0 || s.mistakes > 0); }
+function virheet(n) { return `${n} ${n === 1 ? "virhe" : "virhettä"}`; }
+function statusText(s) {
+  if (s.done) return s.won ? (s.mistakes === 0 ? "Puhdas suoritus!" : `Ratkaistu, ${virheet(s.mistakes)}`) : "Tällä kertaa ei mennyt";
+  return `Kesken: ${s.solved.length}/4 ryhmää, ${virheet(s.mistakes)}`;
+}
+function when(t) {
+  if (!t) return "";
+  const day = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
+  const n = Math.round((day(Date.now()) - day(t)) / 864e5);
+  return n <= 0 ? "tänään" : n === 1 ? "eilen" : `${n} pv sitten`;
+}
 function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -282,9 +310,10 @@ function renderGame() {
       el("button", { class: "btn primary", type: "button", id: "submit", disabled: selected.size !== 4, onclick: submit }, "Tarkista")
     ));
   } else {
-    const msg = s.won
-      ? (s.mistakes === 0 ? "Puhdas suoritus!" : `Ratkaistu, ${s.mistakes} ${s.mistakes === 1 ? "virhe" : "virhettä"}`)
-      : "Tällä kertaa ei mennyt";
+    const msg = statusText(s);
+    // Most recently played unfinished puzzle, offered so it isn't forgotten.
+    const resume = list.map((q, k) => k).filter(k => k !== i && inProgress(peek(list[k])))
+      .sort((a, b) => (peek(list[b]).t || 0) - (peek(list[a]).t || 0))[0];
     // Random unsolved puzzle across all sets, preferring a different set than this one.
     const open = list.map((q, k) => k).filter(k => k !== i && !(peek(list[k]) && peek(list[k]).done));
     const otherSet = open.filter(k => (list[k].set || 1) !== (p.set || 1));
@@ -299,6 +328,7 @@ function renderGame() {
       ),
       el("div", { class: "actions" },
         nextAny >= 0 ? el("button", { class: "btn primary", type: "button", onclick: () => go(nextAny) }, "Seuraava ratkaisematon") : el("p", {}, "Kaikki tämän kielen puzzlet pelattu!"),
+        resume != null ? el("button", { class: "btn", type: "button", onclick: () => go(resume) }, `Jatka keskeneräistä #${resume + 1}`) : null,
         el("button", { class: "btn", type: "button", onclick: () => { delete store.p[p.id]; selected.clear(); save(); render(); } }, "Pelaa uudelleen")
       )
     ));
@@ -320,6 +350,7 @@ function submit() {
   if (selected.size !== 4 || s.done) return;
   const key = [...selected].sort().join("|");
   if (s.tried.includes(key)) { toast("Kokeilit jo tätä"); return; }
+  s.t = Date.now();
   const g = p.groups.find(g => g.words.every(w => selected.has(w)));
   if (g) {
     s.solved.push(g.level);
@@ -390,12 +421,37 @@ function renderList() {
   wrap.append(el("div", { class: "listhead" },
     el("p", {}, `Ratkaistu ${won}/${list.length} · epäonnistui ${lost}` + (won ? ` · keskimäärin ${(mist / won).toFixed(1).replace(".", ",")} virhettä` : ""))
   ));
+
+  // Unfinished puzzles first, then the latest finished ones, newest on top.
+  const idx = list.map((q, k) => k);
+  const byTime = (a, b) => (peek(list[b]).t || 0) - (peek(list[a]).t || 0);
+  const open = idx.filter(k => inProgress(peek(list[k]))).sort(byTime);
+  const recent = idx.filter(k => { const s = peek(list[k]); return s && s.done && s.t; }).sort(byTime).slice(0, 5);
+  const row = k => {
+    const q = list[k], s = peek(q);
+    return el("button", { class: "rrow", type: "button", onclick: () => go(k) },
+      el("b", {}, `#${k + 1}`),
+      el("span", { class: "st" }, statusText(s)),
+      el("span", { class: "sq", "aria-hidden": "true" }, [0, 1, 2, 3].map(j => el("i", { class: j < s.solved.length ? `l${s.solved[j]}` : "" }))),
+      el("small", {}, `Setti ${q.set || 1}`),
+      el("small", { style: "grid-column: 3; text-align: right" }, when(s.t)));
+  };
+  if (open.length) wrap.append(el("div", { class: "recent" }, el("h3", {}, `Kesken (${open.length})`), open.map(row)));
+  if (recent.length) wrap.append(el("div", { class: "recent" }, el("h3", {}, "Viimeksi pelatut"), recent.map(row)));
+
   const sets = [...new Set(list.map(q => q.set || 1))];
   let grid = null, curSet = null;
   list.forEach((q, k) => {
     if ((q.set || 1) !== curSet) {
       curSet = q.set || 1;
-      if (sets.length > 1) wrap.append(el("h3", { class: "sethead" }, `Setti ${curSet}`));
+      if (sets.length > 1) {
+        const inSet = list.filter(x => (x.set || 1) === curSet);
+        const w = inSet.filter(x => { const s = peek(x); return s && s.done && s.won; }).length;
+        const kk = inSet.filter(x => inProgress(peek(x))).length;
+        const f = inSet.filter(x => { const s = peek(x); return s && s.done && !s.won; }).length;
+        const info = (w || kk || f) ? [`${w}/${inSet.length} ratkaistu`, kk && `${kk} kesken`, f && `${f} epäonnistui`].filter(Boolean).join(" · ") : "ei aloitettu";
+        wrap.append(el("h3", { class: "sethead" }, `Setti ${curSet}`, el("small", {}, info)));
+      }
       grid = el("div", { class: "plist" });
       wrap.append(grid);
     }
@@ -403,7 +459,7 @@ function renderList() {
     const cls = s && s.done ? (s.won ? "won" : "lost") : (s && (s.solved.length || s.mistakes) ? "playing" : "");
     grid.append(el("button", { class: `pcell ${cls}`, type: "button", "aria-label": `Puzzle ${k + 1}`, onclick: () => go(k) },
       String(k + 1),
-      s && s.done && s.won ? el("small", {}, s.mistakes ? `${s.mistakes}×` : "✓") : null,
+      s && s.done && s.won ? el("small", {}, s.mistakes ? `${s.mistakes}×` : "✓") : inProgress(s) ? el("small", {}, `${s.solved.length}/4`) : null,
       s && s.rating ? el("span", { class: "r" }, s.rating > 0 ? "+" : "−") : null));
   });
   wrap.append(el("div", { class: "legend" },
@@ -468,7 +524,13 @@ if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if
 (function start() {
   const list = puzzles();
   const s = list[curIndex()] && peek(list[curIndex()]);
-  if (s && s.done) { const k = list.findIndex(q => !(peek(q) && peek(q).done)); if (k >= 0) store.cur[store.lang] = k; }
+  if (s && s.done) {
+    // Prefer the most recently played unfinished puzzle, else the first unplayed one.
+    const open = list.map((q, k) => k).filter(k => inProgress(peek(list[k])))
+      .sort((a, b) => (peek(list[b]).t || 0) - (peek(list[a]).t || 0));
+    const k = open.length ? open[0] : list.findIndex(q => !(peek(q) && peek(q).done));
+    if (k >= 0) store.cur[store.lang] = k;
+  }
   render();
 })();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
