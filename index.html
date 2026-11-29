@@ -170,6 +170,20 @@ header.top { display: flex; align-items: center; justify-content: space-between;
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 0.8rem; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
 .tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.moves h3 { margin: 0 0 6px; font: 700 0.95rem var(--font-display); }
+.moves ol { margin: 0; padding: 0; list-style: none; counter-reset: mv; display: flex; flex-direction: column; gap: 6px; }
+.moves li {
+  counter-increment: mv; display: grid; grid-template-columns: 1.6em 1fr auto; gap: 8px; align-items: center;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px;
+}
+.moves li::before { content: counter(mv) "."; color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.moves .mw { font: 600 0.8rem var(--font-tile); text-transform: uppercase; letter-spacing: .02em; min-width: 0; }
+.moves .mr { font-size: 0.78rem; font-weight: 600; padding: 3px 8px; border-radius: 999px; max-width: 9.5em; text-align: center; }
+.moves .mr.miss { color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.moves .mr.near { color: var(--bad); box-shadow: inset 0 0 0 1.5px var(--bad); }
+.moves .mr.l0 { background: var(--t0); } .moves .mr.l1 { background: var(--t1); }
+.moves .mr.l2 { background: var(--t2); } .moves .mr.l3 { background: var(--t3); }
+.moves .mr.ok { color: var(--tier-ink); }
 .settings { margin: 10px 0 -4px; padding-top: 14px; border-top: 1px solid var(--line); font: 700 0.95rem var(--font-display); }
 .btn.ghost { border-color: transparent; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .confirm { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 0.88rem; }
@@ -239,6 +253,27 @@ function virheet(n) { return `${n} ${n === 1 ? "virhe" : "virhettä"}`; }
 function statusText(s) {
   if (s.done) return s.won ? (s.mistakes === 0 ? "Puhdas suoritus!" : `Ratkaistu, ${virheet(s.mistakes)}`) : "Tällä kertaa ei mennyt";
   return `Kesken: ${s.solved.length}/4 ryhmää, ${virheet(s.mistakes)}`;
+}
+// The feedback a guess got: the group it solved, one word off, or nothing.
+function judge(p, ws) {
+  const g = p.groups.find(g => g.words.every(w => ws.includes(w)));
+  if (g) return { k: "ok", g };
+  return { k: p.groups.some(g => g.words.filter(w => ws.includes(w)).length === 3) ? "near" : "miss" };
+}
+// Guesses in order. States saved before moves were recorded only kept wrong guesses.
+function movesOf(s) { return s.moves || s.tried.map(k => k.split("|")); }
+function movesBox(p, s) {
+  const ms = movesOf(s);
+  if (!ms.length) return null;
+  return el("div", { class: "moves" },
+    el("h3", {}, `Siirrot (${ms.length})`),
+    el("ol", {}, ms.map(ws => {
+      const j = judge(p, ws);
+      return el("li", {},
+        el("span", { class: "mw" }, ws.join(", ")),
+        el("span", { class: `mr ${j.k}${j.g ? " l" + j.g.level : ""}` },
+          j.k === "ok" ? j.g.name : j.k === "near" ? "Yksi väärin" : "Ei ryhmä"));
+    })));
 }
 function when(t) {
   if (!t) return "";
@@ -325,6 +360,7 @@ function renderGame() {
            el("button", { class: "btn small", type: "button", onclick: () => { confirmPuzzle = false; render(); } }, "Peruuta")]
         : el("button", { class: "btn small ghost", type: "button", onclick: () => { confirmPuzzle = true; render(); } }, "Aloita alusta")));
     }
+    wrap.append(movesBox(p, s) || "");
   } else {
     const msg = statusText(s);
     // Most recently played unfinished puzzle, offered so it isn't forgotten.
@@ -348,6 +384,7 @@ function renderGame() {
         el("button", { class: "btn", type: "button", onclick: () => { resetPuzzle(p); selected.clear(); save(); render(); } }, "Pelaa uudelleen")
       )
     ));
+    wrap.append(movesBox(p, s) || "");
   }
   return wrap;
 }
@@ -367,6 +404,7 @@ function submit() {
   const key = [...selected].sort().join("|");
   if (s.tried.includes(key)) { toast("Kokeilit jo tätä"); return; }
   s.t = Date.now();
+  (s.moves = s.moves || []).push([...selected]);
   const g = p.groups.find(g => g.words.every(w => selected.has(w)));
   if (g) {
     s.solved.push(g.level);
