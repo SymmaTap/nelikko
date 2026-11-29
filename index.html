@@ -125,7 +125,7 @@ header.top { display: flex; align-items: center; justify-content: space-between;
 .mistakes .dots i { width: 11px; height: 11px; border-radius: 50%; background: var(--sel); }
 .mistakes .dots i.used { background: transparent; box-shadow: inset 0 0 0 2px var(--line); }
 
-.actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.actions { display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: wrap; }
 .btn { border: 1.5px solid var(--ink); background: transparent; color: var(--ink); font: 600 0.92rem var(--font-ui); padding: 10px 16px; border-radius: 999px; cursor: pointer; }
 .btn.primary { background: var(--ink); color: var(--bg); }
 .btn:disabled { opacity: .35; cursor: default; }
@@ -170,6 +170,8 @@ header.top { display: flex; align-items: center; justify-content: space-between;
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 0.8rem; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
 .tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings { margin: 10px 0 -4px; padding-top: 14px; border-top: 1px solid var(--line); font: 700 0.95rem var(--font-display); }
+.btn.ghost { border-color: transparent; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .confirm { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 0.88rem; }
 textarea#export { width: 100%; min-height: 120px; font: 0.8rem ui-monospace, Consolas, monospace; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px; box-sizing: border-box; }
 .how { color: var(--muted); font-size: 0.85rem; line-height: 1.5; margin: 0; }
@@ -206,6 +208,7 @@ function save() { try { localStorage.setItem(LS, JSON.stringify(store)); } catch
 let mode = "game";          // "game" | "list"
 let selected = new Set();
 let confirmReset = false;
+let confirmPuzzle = false;
 let showExport = false;
 let fresh = new Set();   // groups to animate on this render
 
@@ -224,6 +227,12 @@ function stateOf(p) {
   return s;
 }
 function peek(p) { return store.p[p.id]; }
+// Reset a puzzle's progress but keep its rating, which is needed for pruning.
+function resetPuzzle(q) {
+  const r = store.p[q.id] && store.p[q.id].rating;
+  delete store.p[q.id];
+  if (r) stateOf(q).rating = r;
+}
 // A puzzle counts as started once a guess has been made.
 function inProgress(s) { return !!s && !s.done && (s.solved.length > 0 || s.mistakes > 0); }
 function virheet(n) { return `${n} ${n === 1 ? "virhe" : "virhettä"}`; }
@@ -309,6 +318,13 @@ function renderGame() {
       el("button", { class: "btn", type: "button", disabled: selected.size === 0, onclick: () => { selected.clear(); render(); } }, "Tyhjennä"),
       el("button", { class: "btn primary", type: "button", id: "submit", disabled: selected.size !== 4, onclick: submit }, "Tarkista")
     ));
+    if (inProgress(s)) {
+      wrap.append(el("div", { class: "actions" }, confirmPuzzle
+        ? [el("span", { class: "how" }, "Aloitetaanko alusta?"),
+           el("button", { class: "btn small primary", type: "button", onclick: () => { resetPuzzle(p); confirmPuzzle = false; selected.clear(); save(); render(); } }, "Kyllä"),
+           el("button", { class: "btn small", type: "button", onclick: () => { confirmPuzzle = false; render(); } }, "Peruuta")]
+        : el("button", { class: "btn small ghost", type: "button", onclick: () => { confirmPuzzle = true; render(); } }, "Aloita alusta")));
+    }
   } else {
     const msg = statusText(s);
     // Most recently played unfinished puzzle, offered so it isn't forgotten.
@@ -329,7 +345,7 @@ function renderGame() {
       el("div", { class: "actions" },
         nextAny >= 0 ? el("button", { class: "btn primary", type: "button", onclick: () => go(nextAny) }, "Seuraava ratkaisematon") : el("p", {}, "Kaikki tämän kielen puzzlet pelattu!"),
         resume != null ? el("button", { class: "btn", type: "button", onclick: () => go(resume) }, `Jatka keskeneräistä #${resume + 1}`) : null,
-        el("button", { class: "btn", type: "button", onclick: () => { delete store.p[p.id]; selected.clear(); save(); render(); } }, "Pelaa uudelleen")
+        el("button", { class: "btn", type: "button", onclick: () => { resetPuzzle(p); selected.clear(); save(); render(); } }, "Pelaa uudelleen")
       )
     ));
   }
@@ -337,7 +353,7 @@ function renderGame() {
 }
 
 function rate(s, v) { s.rating = s.rating === v ? 0 : v; save(); render(); }
-function go(i) { store.cur[store.lang] = i; selected.clear(); mode = "game"; save(); render(); window.scrollTo(0, 0); }
+function go(i) { store.cur[store.lang] = i; selected.clear(); confirmPuzzle = false; mode = "game"; save(); render(); window.scrollTo(0, 0); }
 function toggle(w) {
   if (selected.has(w)) selected.delete(w);
   else if (selected.size < 4) selected.add(w);
@@ -468,18 +484,23 @@ function renderList() {
     el("span", {}, el("i", { style: "box-shadow:inset 0 0 0 2px var(--ink)" }), "kesken"),
     el("span", {}, "+ / − arvio")));
 
+  wrap.append(el("h3", { class: "settings" }, "Asetukset"));
   const tools = el("div", { class: "tools" },
     el("button", { class: "btn small", type: "button", onclick: copyRatings }, "Kopioi arviot"),
-    el("button", { class: "btn small", type: "button", onclick: () => { confirmReset = true; render(); } }, "Nollaa edistyminen"));
+    el("button", { class: "btn small", type: "button", onclick: () => { confirmReset = true; render(); } }, "Nollaa kaikki puzzlet"));
   wrap.append(tools);
   if (confirmReset) {
-    wrap.append(el("div", { class: "confirm" }, `Poistetaanko kaikki edistyminen (${LANG_NAME[store.lang]})?`,
-      el("button", { class: "btn small primary", type: "button", onclick: () => {
-        for (const q of list) delete store.p[q.id];
-        store.cur[store.lang] = 0; confirmReset = false; save(); render();
-      } }, "Poista"),
+    const resetLangs = langs => {
+      for (const lang of langs) { for (const q of DATA[lang] || []) resetPuzzle(q); store.cur[lang] = 0; }
+      confirmReset = false; save(); render();
+    };
+    wrap.append(el("div", { class: "confirm" },
+      el("span", {}, "Nollataanko edistyminen? Arviot säilyvät."),
+      el("button", { class: "btn small primary", type: "button", onclick: () => resetLangs([store.lang]) }, `Vain ${LANG_NAME[store.lang].toLowerCase()}`),
+      el("button", { class: "btn small", type: "button", onclick: () => resetLangs(["fi", "en"]) }, "Molemmat kielet"),
       el("button", { class: "btn small", type: "button", onclick: () => { confirmReset = false; render(); } }, "Peruuta")));
   }
+  wrap.append(el("p", { class: "how" }, "Yksittäisen puzzlen voi aloittaa alusta avaamalla sen."));
   if (showExport) {
     wrap.append(el("textarea", { id: "export", readonly: true, "aria-label": "Arviot tekstinä" }, exportText()));
   }
